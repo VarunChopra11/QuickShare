@@ -29,10 +29,10 @@ export const CreateShare: React.FC<CreateShareProps> = ({ onNotify }) => {
       return;
     }
 
-    // Single file limit check (50MB)
+    // Single file limit check (100MB)
     for (const f of added) {
-      if (f.size > 50 * 1024 * 1024) {
-        setError(`File "${f.name}" exceeds the 50 MB limit.`);
+      if (f.size > 100 * 1024 * 1024) {
+        setError(`File "${f.name}" exceeds the 100 MB limit.`);
         return;
       }
     }
@@ -168,7 +168,7 @@ export const CreateShare: React.FC<CreateShareProps> = ({ onNotify }) => {
         {/* File dropzone */}
         <div>
           <label className="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400 block mb-2">
-            Files (Optional, max 50MB per file)
+            Files (Optional, max 100MB per file)
           </label>
           <div
             onDragOver={handleDragOver}

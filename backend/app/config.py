@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     DATABASE_PATH: Path = Path("data/quickshare.db")
 
     # File & payload limits
-    MAX_FILE_SIZE_MB: int = 50
+    MAX_FILE_SIZE_MB: int = 100
     MAX_TOTAL_SHARE_SIZE_MB: int = 100
     MAX_FILES_PER_SHARE: int = 10
     MAX_TEXT_LENGTH: int = 50000  # 50k characters

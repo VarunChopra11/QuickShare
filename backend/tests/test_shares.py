@@ -1,8 +1,13 @@
 import io
 import time
+from pathlib import Path
+from unittest.mock import patch
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app.main import app
 from app.config import settings
+from app.storage import save_upload_file_chunked
 
 client = TestClient(app)
 
@@ -138,3 +143,100 @@ def test_oversized_text_rejected():
     assert res.status_code == 400
     assert "Text content exceeds maximum limit" in res.json()["detail"]
 
+
+class _ConstantStreamUpload:
+    """Minimal async UploadFile stand-in that streams fixed-size chunks without allocating large RAM buffers."""
+
+    def __init__(self, filename: str, total_bytes: int, content_type: str = "application/octet-stream"):
+        self.filename = filename
+        self.content_type = content_type
+        self._remaining = total_bytes
+        self._block = b"\x00" * (64 * 1024)
+
+    async def read(self, size: int = -1) -> bytes:
+        if self._remaining <= 0:
+            return b""
+        to_read = self._remaining if size is None or size < 0 else min(size, self._remaining)
+        self._remaining -= to_read
+        return self._block[:to_read] if to_read <= len(self._block) else b"\x00" * to_read
+
+
+class _CountingNullWriter:
+    def __init__(self):
+        self.bytes_written = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def write(self, data: bytes) -> int:
+        self.bytes_written += len(data)
+        return len(data)
+
+
+def test_default_file_size_limit_is_100mb():
+    assert settings.MAX_FILE_SIZE_MB == 100
+    assert settings.max_file_size_bytes == 100 * 1024 * 1024
+    assert settings.max_total_share_size_bytes >= settings.max_file_size_bytes
+
+
+@pytest.mark.asyncio
+async def test_save_upload_file_accepts_exact_100mb_without_large_alloc(tmp_path: Path):
+    limit_bytes = 100 * 1024 * 1024
+    fake_upload = _ConstantStreamUpload("exact_100mb.bin", limit_bytes)
+    writer = _CountingNullWriter()
+
+    with patch("builtins.open", return_value=writer):
+        original_name, stored_name, bytes_written, mime = await save_upload_file_chunked(
+            upload_file=fake_upload,
+            max_bytes=settings.max_file_size_bytes,
+            upload_dir=tmp_path,
+        )
+
+    assert original_name == "exact_100mb.bin"
+    assert stored_name.endswith(".bin")
+    assert bytes_written == limit_bytes
+    assert writer.bytes_written == limit_bytes
+    assert mime == "application/octet-stream"
+
+
+@pytest.mark.asyncio
+async def test_save_upload_file_rejects_above_100mb_and_cleans_partial(tmp_path: Path):
+    over_limit_bytes = 100 * 1024 * 1024 + 1
+    fake_upload = _ConstantStreamUpload("too_big.bin", over_limit_bytes)
+    created_paths = []
+
+    def fake_open(path, mode="r", *args, **kwargs):
+        p = Path(path)
+        p.touch()
+        created_paths.append(p)
+        return _CountingNullWriter()
+
+    with patch("builtins.open", side_effect=fake_open):
+        with pytest.raises(HTTPException) as exc_info:
+            await save_upload_file_chunked(
+                upload_file=fake_upload,
+                max_bytes=settings.max_file_size_bytes,
+                upload_dir=tmp_path,
+            )
+
+    assert exc_info.value.status_code == 413
+    assert "exceeds maximum allowed size of 100 MB" in exc_info.value.detail
+    assert len(created_paths) == 1
+    assert not created_paths[0].exists()
+
+
+def test_upload_endpoint_rejects_oversized_file_and_cleans_up(monkeypatch):
+    monkeypatch.setattr(settings, "MAX_FILE_SIZE_MB", 1)
+    monkeypatch.setattr(settings, "MAX_TOTAL_SHARE_SIZE_MB", 2)
+
+    oversized = b"a" * (1024 * 1024 + 1)
+    res = client.post(
+        "/api/shares",
+        files=[("files", ("over_limit.bin", io.BytesIO(oversized), "application/octet-stream"))],
+    )
+    assert res.status_code == 413
+    assert "exceeds maximum allowed size of 1 MB" in res.json()["detail"]
+    assert list(settings.UPLOAD_DIR.iterdir()) == []

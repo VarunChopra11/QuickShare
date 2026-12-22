@@ -260,7 +260,7 @@ All configuration is managed via environment variables or a `.env` file in the r
 | `HOST` | `0.0.0.0` | Server bind IP |
 | `PORT` | `8000` | Server port |
 | `EXPIRY_MINUTES` | `10` | Lifetime of shares in minutes |
-| `MAX_FILE_SIZE_MB` | `50` | Maximum size per individual file (MB) |
+| `MAX_FILE_SIZE_MB` | `100` | Maximum size per individual file (MB) |
 | `MAX_TOTAL_SHARE_SIZE_MB` | `100` | Maximum total size for a single share (MB) |
 | `MAX_FILES_PER_SHARE` | `10` | Maximum number of files in one share |
 | `MAX_TEXT_LENGTH` | `50000` | Maximum text character count |
